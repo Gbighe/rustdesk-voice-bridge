@@ -1,0 +1,8 @@
+{
+  "sshHost": "mac-voice",
+  "peerName": "<Mac name displayed by CapraLink>",
+  "captureEndpoint": "<CABLE Output recording endpoint identifier>",
+  "capralinkOutput": "CapraLink Input",
+  "dictationExe": "%ProgramFiles%\\VocoType\\VocoType.exe",
+  "capralinkExe": "%ProgramFiles%\\CapraLink\\capralink.exe"
+}
