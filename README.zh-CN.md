@@ -6,7 +6,7 @@
 
 ## 工作方式
 
-RustDesk 负责远程桌面。CapraLink 把 Mac 音频送到 Windows 的 VB-CABLE 播放端，Windows 输入法从相应录音端取音。Windows 通过密钥认证的 OpenSSH 连接向 Mac 发出采集请求并定期续期。
+RustDesk 负责远程桌面。CapraLink 把 Mac 音频送到 Windows 的 VB-CABLE 播放端，Windows 输入法从相应录音端取音。Windows 提前建立经密钥认证的 OpenSSH 控制连接，连接中断后会自动重连。两次听写之间，Mac 麦克风保持空闲。每次按键单独编号，迟到的旧回复会被丢弃。
 
 Mac 已有本地录音时会拒绝远程请求。传输期间检测到本地录音时，桥接会断开。控制连接关闭或续期超时时，也会停止远程采集。本地录音状态按周期检查，两端同时开始录音时可能短暂重叠。
 
@@ -72,11 +72,23 @@ Get-PnpDevice -Class AudioEndpoint -PresentOnly |
 
 Windows 脚本安装到 `Program Files\RustDesk Voice Bridge`，监测任务以普通用户权限随登录启动。配置和日志位于 `%LOCALAPPDATA%\RustDeskVoiceBridge`。
 
+## 从 v0.1.0 升级
+
+1. 结束当前听写。在 Mac 上从本版解压目录重新运行上面的 `--install` 命令，沿用原来的 CapraLink 应用路径和麦克风名称。
+2. 在 Windows 上，从本版解压目录打开管理员 PowerShell 7，将两个更新的文件复制到原安装目录。
+
+```powershell
+$bridgeDir = Join-Path $env:ProgramFiles 'RustDesk Voice Bridge'
+Copy-Item -LiteralPath '.\windows\AudioSession.cs', '.\windows\Watch.ps1' -Destination $bridgeDir -ErrorAction Stop
+```
+
+现有的 **RustDesk Voice Bridge** 任务会在下次 Windows 登录时加载新版本。如需立即生效，停止该任务，等原监测进程退出后再启动任务。日志出现 `Mac control ready` 表示可以开始听写。
+
 ## 验证与停用
 
 1. 从 Mac 用 RustDesk 打开 Windows 空白文本框。按住 Windows 输入法的听写快捷键，稍候再说一句测试语，松开后确认文字出现，并确认 Mac 停止采集。
 2. Windows 空闲时在 Mac 测一次本地听写。Mac 已在本地录音时，再检查 Windows 的申请是否被拒绝。
-3. 如桥接未触发，检查 Windows 任务与日志。
+3. 若按键后没有声音，检查 Windows 任务和日志。`Mac control ready` 表示待机连接就绪。每次按住后，应依次看到同一编号的 `Dictation started capture`、`Mac microphone ready` 和 `Audio link connected`。
 
 ```powershell
 Get-ScheduledTask -TaskName 'RustDesk Voice Bridge'

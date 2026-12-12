@@ -1,6 +1,7 @@
 """Allow a paired CapraLink peer to use a Mac microphone for a bounded time."""
 
 import argparse
+from contextlib import ExitStack
 import ctypes
 import fcntl
 import hashlib
@@ -160,12 +161,83 @@ def lease(is_local_active, microphone, heartbeat):
             set_input("none")
 
 
+def standby(is_local_active, resolve_device, guard_path):
+    """Serve press numbers over SSH. Zero releases; repeats renew only that press."""
+    fd = sys.stdin.fileno()
+    pending = b""
+    selected = newest = wanted = 0
+    deadline = 0.0
+    poll, timeout = 0.075, 1.5
+    print("standby", flush=True)
+
+    with ExitStack() as resources:
+        while True:
+            readable, _, _ = select.select([fd], [], [], poll if selected else None)
+            if readable:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    return
+                pending += chunk
+                lines = pending.split(b"\n")
+                pending = lines.pop()
+                if len(pending) > 20:
+                    raise ValueError("Invalid control frame")
+                for line in lines:
+                    if not line.isdigit() or len(line) > 18:
+                        raise ValueError("Invalid press number")
+                    incoming = int(line)
+                    if incoming != wanted:
+                        newest = max(newest, wanted)
+                    wanted = incoming
+                    deadline = time.monotonic() + timeout
+
+            if selected:
+                reason = None
+                if wanted != selected:
+                    reason = "idle"
+                elif time.monotonic() >= deadline:
+                    reason = "expired"
+                elif is_local_active():
+                    reason = "busy"
+                if reason:
+                    resources.close()
+                    print(reason, selected, flush=True)
+                    selected = 0
+
+            if wanted <= newest:
+                continue
+            newest = wanted
+            try:
+                guard = resources.enter_context(guard_path.open("a"))
+                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if is_local_active():
+                    resources.close()
+                    print("busy", wanted, flush=True)
+                    continue
+                device = resolve_device()
+                # LIFO cleanup disconnects audio before resetting the microphone.
+                resources.callback(set_input, "none")
+                resources.callback(request, "disconnect")
+                set_input(device)
+            except BlockingIOError:
+                resources.close()
+                print("busy", wanted, flush=True)
+                continue
+            except (OSError, RuntimeError, ValueError):
+                resources.close()
+                print("failed", wanted, flush=True)
+                continue
+            selected = wanted
+            print("ready", selected, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--install", nargs=2, metavar=("APP", "MICROPHONE"))
     modes.add_argument("--list-inputs", action="store_true")
     modes.add_argument("--check", action="store_true")
+    modes.add_argument("--standby", action="store_true")
     args = parser.parse_args()
     if args.install:
         install(*args.install)
@@ -190,6 +262,13 @@ def main():
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(1))
+    if args.standby:
+        def resolve_device():
+            check_pair()
+            return microphone_id(settings["microphone"])
+
+        standby(is_local_active, resolve_device, BRIDGE / "capture.lock")
+        return
     with (BRIDGE / "capture.lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         lease(is_local_active, settings["microphone"], sys.stdin.fileno())

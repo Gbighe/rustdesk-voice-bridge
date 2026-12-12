@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 public static class AudioSessionProbe
 {
@@ -47,6 +49,28 @@ public static class AudioSessionProbe
         void GetSessionInstanceIdentifier(out IntPtr value);
         void GetProcessId(out uint process);
     }
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+
+    [DllImport("kernel32.dll")]
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool QueryFullProcessImageNameW(
+        SafeProcessHandle process, uint flags, StringBuilder path, ref int size);
+
+    public static bool MatchesProcessImage(uint processId, string expectedPath)
+    {
+        using (var process = OpenProcess(ProcessQueryLimitedInformation, false, processId))
+        {
+            if (process.IsInvalid) return false;
+            // A longer path cannot be an exact match.
+            var path = new StringBuilder(expectedPath.Length + 1);
+            int size = path.Capacity;
+            return QueryFullProcessImageNameW(process, 0, path, ref size)
+                && string.Equals(path.ToString(), expectedPath, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     public static uint[] ActiveProcesses(string endpoint)
     {
         var enumerator = (Enumerator)new EnumeratorClass();

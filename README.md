@@ -6,7 +6,7 @@ Use a Mac microphone with a Windows dictation app during a RustDesk session. On 
 
 ## How it works
 
-RustDesk handles the remote desktop. CapraLink carries audio from the Mac to the Windows playback side of VB-CABLE. The dictation app reads the recording side of the cable. A key-authenticated OpenSSH connection from Windows to the Mac carries the recording request and its heartbeat.
+RustDesk handles the remote desktop. CapraLink carries audio from the Mac to the Windows playback side of VB-CABLE. The dictation app reads the recording side of the cable. The Windows monitor keeps a key-authenticated OpenSSH control connection ready and reconnects it if it drops. The Mac microphone stays idle between dictations. Each press has its own request number so a late reply cannot start audio for an earlier press.
 
 The Mac declines requests while a local app is recording. It checks for new local recording activity during the connection and disconnects when it sees one. Closure of the control connection or a missed heartbeat also ends capture. This arbitration checks periodically, so simultaneous starts can overlap briefly.
 
@@ -72,11 +72,23 @@ Run the installer in an elevated PowerShell 7 window under the same signed-in Wi
 
 The Windows bridge is installed under `Program Files\RustDesk Voice Bridge`. The monitor runs at login using a limited user token. Its settings and log are stored under `%LOCALAPPDATA%\RustDeskVoiceBridge`.
 
+## Upgrade from v0.1.0
+
+1. Finish any active dictation. On the Mac, run the `--install` command above from the new release folder, using the same CapraLink app path and microphone name as before.
+2. On Windows, open an elevated PowerShell 7 session in the new release folder and copy both updated files to the existing installation.
+
+```powershell
+$bridgeDir = Join-Path $env:ProgramFiles 'RustDesk Voice Bridge'
+Copy-Item -LiteralPath '.\windows\AudioSession.cs', '.\windows\Watch.ps1' -Destination $bridgeDir -ErrorAction Stop
+```
+
+The existing **RustDesk Voice Bridge** task loads the update at the next Windows sign-in. To apply it in the current session, stop that task, wait for its watcher to exit, then start the task again. The log entry `Mac control ready` confirms the bridge is ready for dictation.
+
 ## Verify and stop
 
 1. Connect to Windows through RustDesk and open a scratch text editor. Press and hold the configured Windows dictation shortcut, give the link a moment to open, say a test phrase, and release the shortcut. Verify that the phrase appears in Windows and CapraLink stops using the Mac microphone.
 2. With Windows idle, verify you can dictate locally on the Mac. With a Mac recording already active, verify that the Windows request does not receive the Mac audio.
-3. Inspect the Windows task and event log if the connection stays idle.
+3. If a press produces silence, check the Windows task and event log. `Mac control ready` indicates standby. For each hold, look for `Dictation started capture`, `Mac microphone ready` and `Audio link connected` with the same press number.
 
 ```powershell
 Get-ScheduledTask -TaskName 'RustDesk Voice Bridge'
